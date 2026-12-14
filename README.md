@@ -17,7 +17,7 @@ Les infrastructures Cloud subissent des pics de charge imprévisibles, des panne
 |---|---|---|---|
 | **1. Infrastructure, Autoscaling & Edge** | T7 Deep RL · T12 Edge AI | `src/infra`, `src/edge` | ✅ Terminé |
 | **2. Analyse des logs & apprentissage continu** | T2 LoRA/QLoRA · T13 EWC | `src/logs` | ✅ Terminé |
-| 3. Confiance, XAI & agent DevOps | T9 XAI · T3 RAG/Agents | `src/agent` | ⏳ À faire |
+| **3. Confiance, XAI & agent DevOps** | T9 XAI · T3 RAG/Agents | `src/agent` | ✅ Terminé |
 
 Les pôles communiquent via des flux d'événements JSON :
 
@@ -36,8 +36,8 @@ Contrats : **[docs/INTERFACE.md](docs/INTERFACE.md)** et `src/common/schemas.py`
 1. [Installation](#installation)
 2. [Pôle 1 — Reproduire les résultats](#pôle-1--reproduire-les-résultats)
 3. [Pôle 2 — Logs, LoRA/QLoRA et EWC](#pôle-2--logs-loraqlora-et-apprentissage-continu-ewc)
-4. [Guide Google Colab](#guide-google-colab-gpu)
-5. [Passation : comment le pôle 3 continue](#passation--comment-le-pôle-3-continue)
+4. [Pôle 3 — XAI, incertitude et agent DevOps](#pôle-3--xai-incertitude-et-agent-devops)
+5. [Guide Google Colab](#guide-google-colab-gpu)
 6. [Structure du dépôt](#structure-du-dépôt)
 7. [Contribuer](#contribuer)
 
@@ -55,7 +55,7 @@ pip install -r requirements.txt
 python -m pytest tests -q
 ```
 
-Résultat attendu : **10 tests passent** (4 du pôle 1, 3 sur EWC/métriques, 3 sur l'incident/calibration).
+Résultat attendu : **18 tests passent** (4 du pôle 1, 6 du pôle 2, 8 du pôle 3).
 
 > **Windows** : lancez toujours les commandes (`git`, `python -m src...`, `pytest`) depuis la racine `cloudpulse-ai`. L'invite doit se terminer par `cloudpulse-ai>`. Évitez de cloner dans `C:\Windows\System32`.
 >
@@ -301,6 +301,47 @@ Les étapes 1 à 7 ont déjà été faites : leurs résultats sont dans le dép�
 
 ---
 
+## Pôle 3 — XAI, incertitude et agent DevOps
+
+**Auteur : étudiant 3.** Thèmes : **T9** (XAI, incertitude, calibration) et **T3** (RAG, agents).
+Détails : [src/agent/README.md](src/agent/README.md).
+
+Le pôle 3 joint les deux flux sur `timestamp`, mesure l'incertitude, explique les alertes et propose un
+plan de remédiation. **Aucune action n'est exécutée** : un humain valide.
+
+### Reproduire
+
+| Étape | Où | Commande | Produit |
+|---|---|---|---|
+| 1. Plans à règles | PC | `python -m src.agent.agent` | `data/stream/remediations.jsonl` |
+| 2. Explications (XAI) | Colab | `python -m src.agent.explain` | `data/stream/explanations.jsonl` |
+| 3. Alertes avec criticité | PC | `python -m src.agent.alerts` | `data/stream/alerts.jsonl` |
+| 4. Évaluation | PC | `python -m src.agent.evaluate` | `docs/pole3/evaluation.md` |
+| 5. Comparaison RAG | Colab | `python -m src.agent.rag_vector` | `docs/pole3/rag.md` |
+| 6. Agent avec LLM | Colab | `python -m src.agent.llm_agent` | `data/stream/llm_plans.jsonl` |
+
+Sur Colab : `pip install -q transformers peft faiss-cpu sentence-transformers` puis `pip install -q -U torchao`.
+
+### Résultats
+
+- **Agent** : 302 fenêtres, 906 logs, 8 fenêtres saturées, 8 alertes (2 critiques, 4 élevées, 2 modérées).
+- **Calibration** sur le flux : exactitude 0,974, ECE 0,030.
+- **Seuil de confiance 0,80** : 15,8 % d'erreur parmi les logs douteux contre 1,4 % parmi les autres.
+- **XAI** (occlusion) : fidèle sur 4 des 5 logs HDFS, sur aucun des 3 logs BGL.
+- **RAG** (bonne famille de fiche, 218 logs anormaux) : TF-IDF 100 % sur HDFS et BGL ;
+  embeddings + FAISS 100 % sur HDFS, 82,1 % sur BGL.
+- **Agent LLM** (Qwen2.5-1.5B) : 8 plans sur 8, 1 étape non fondée sur 22.
+
+### Limites du pôle 3
+
+- Lien charge ↔ logs **simulé**.
+- Fiches rédigées pour le projet, à valider ; elles peuvent avantager la comparaison de recherche.
+- Les 5 alertes HDFS reçoivent la même fiche ; la fiche exacte n'est pas évaluée.
+- Requêtes du LLM souvent vagues et étapes parfois omises.
+- Seuils et règle de criticité choisis à la main.
+
+---
+
 ## Guide Google Colab (GPU)
 
 Colab est utilisé pour `finetune.py`, `continual.py`, `train_final.py` et `stream_logs.py`. Les commandes de Colab commencent par `!` ou `%` ; les commandes `git`, `copy` et `python -m ...` du PC se tapent dans le terminal Windows, **jamais dans Colab**.
@@ -338,63 +379,6 @@ Puis sur le PC : `copy "%USERPROFILE%\Downloads\resultats_continu.csv" docs\pole
 
 ---
 
-## Passation : comment le pôle 3 continue
-
-Le pôle 3 (**étudiant 3**) travaille dans `src/agent/` : **T9 (XAI, incertitude, calibration)** et **T3 (RAG, agents)**. Il dispose de **deux flux** :
-
-| Flux | Fichier | Contenu |
-|---|---|---|
-| Métriques (pôle 1) | `data/stream/metrics.jsonl` | charge, saturation, `action`, `q_values` du DQN |
-| Incidents (pôle 2) | `data/stream/incidents.jsonl` | logs classés, `anomaly_score`, `confidence` |
-
-**Jointure** : sur `timestamp`. Chaque fenêtre de 5 min de `metrics.jsonl` correspond à 3 logs dans `incidents.jsonl`.
-
-```python
-from collections import defaultdict
-from src.common.schemas import MetricEvent
-from src.logs.incident import IncidentEvent
-
-metrics = [MetricEvent.from_json(l) for l in open("data/stream/metrics.jsonl", encoding="utf-8") if l.strip()]
-by_ts = defaultdict(list)
-for l in open("data/stream/incidents.jsonl", encoding="utf-8"):
-    if l.strip():
-        i = IncidentEvent.from_json(l)
-        by_ts[i.timestamp].append(i)
-
-for m in metrics:
-    logs = by_ts.get(m.timestamp, [])
-    # m.saturated, m.q_values  +  logs[k].label / anomaly_score / confidence
-```
-
-**Pistes pour le pôle 3 :**
-- **Incertitude / T9** : combiner la confiance de l'agent DQN (écart entre les 2 meilleures `q_values`, déjà indiqué dans `docs/INTERFACE.md`) avec la `confidence` du classifieur de logs. Mesurer l'ECE de l'ensemble.
-- **XAI / T9** : expliquer pourquoi un log est classé « anomalie » (attribution par jeton, perturbation du texte) sur le modèle `models/pole2/final_ewc`.
-- **Déclencheur de l'agent / T3** : `saturated == true` **et** au moins un log `label == "anomalie"` avec une confiance élevée → l'agent interroge la documentation (RAG) et propose un plan de remédiation.
-
-**Charger le modèle de logs** (adaptateur LoRA + température) :
-
-```python
-import json
-from pathlib import Path
-from peft import PeftModel
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
-
-D = Path("models/pole2/final_ewc")
-cfg = json.loads((D / "temperature.json").read_text())      # base, température, max_len, lambda
-tok = AutoTokenizer.from_pretrained(cfg["base"]); tok.pad_token = tok.pad_token or tok.eos_token
-base = AutoModelForSequenceClassification.from_pretrained(cfg["base"], num_labels=2)
-base.config.pad_token_id = tok.pad_token_id
-model = PeftModel.from_pretrained(base, D).eval()
-```
-
-Un exemple complet d'inférence par lots se trouve dans `src/logs/stream_logs.py` (fonction `get_logits`, puis `softmax` de `src/logs/calibration.py` avec la température).
-
-**À savoir :** les logs du flux sont **simulés** (voir limites). Les modèles du pôle 2 sont entraînés sur HDFS et BGL ; ne pas leur demander de généraliser à d'autres formats de logs sans réentraînement (voir la baseline croisée : le décalage de domaine est très fort).
-
-**Règles de collaboration :** créer sa propre branche (par ex. `pole3-agent`), travailler dans `src/agent/`, ne pas modifier `src/common/schemas.py` ni `src/logs/incident.py` sans prévenir l'équipe (incrémenter `SCHEMA_VERSION` en cas de changement).
-
----
-
 ## Structure du dépôt
 
 ```
@@ -402,15 +386,17 @@ data/processed/   série de charge (5 min)           src/infra/   données, simu
 data/logs/        CSV HDFS (A) et BGL (B)           src/edge/    ONNX + quantification (pôle 1)
 data/stream/      metrics.jsonl (pôle 1)            src/common/  contrat MetricEvent partagé
                   incidents.jsonl (pôle 2)          src/logs/    pôle 2 : données, LoRA, EWC, calibration, flux
+                  alerts.jsonl… (pôle 3)
 models/           DQN, ONNX (pôle 1)                src/agent/   → pôle 3
-                  pole2/final_ewc (adaptateur LoRA)  tests/       10 tests
+                  pole2/final_ewc (adaptateur LoRA)  tests/       18 tests
 docs/             résultats et graphiques pôle 1    notebooks/   exploration des données
 docs/pole2/       résultats et graphiques pôle 2
+docs/pole3/       fiches et évaluations pôle 3
 ```
 
 ## Contribuer
 
-1. Créez une branche : `git checkout -b pole3-agent` (le pôle 2 a utilisé `pole2-lora`).
+1. Créez une branche par tâche (le pôle 2 a utilisé `pole2-lora`, le pôle 3 `pole3-agent`).
 2. Ne modifiez pas `src/common/schemas.py` ni `src/logs/incident.py` sans prévenir l'équipe (voir `docs/INTERFACE.md`).
-3. Vérifiez que `python -m pytest tests -q` passe (10 tests) avant chaque push.
+3. Vérifiez que `python -m pytest tests -q` passe (18 tests) avant chaque push.
 4. Poussez votre branche puis ouvrez une Pull Request vers `main`.
