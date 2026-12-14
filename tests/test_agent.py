@@ -39,17 +39,17 @@ def test_explication_trouve_le_mot_decisif():
 
 
 def test_agent_llm_cherche_puis_signale_une_etape_inventee():
-    answers = iter(["CHERCHER: hdfs block datanode",
-                    "PLAN:\n1. Identifier le bloc et le DataNode concernés.\n2. Formater immédiatement tous les volumes."])
+    answers = iter(["hdfs block datanode",
+                    " Identifier le bloc et le DataNode concernés.\n2. Formater immédiatement tous les volumes."])
     alert = {"timestamp": 1, "criticality": "élevée", "servers_to_add": 1,
              "log": "hdfs block", "incident_plan": []}
-    result = run_agent(alert, Retriever(load_runbooks()), lambda _: next(answers))
+    result = run_agent(alert, Retriever(load_runbooks()), lambda *a, **k: next(answers))
     assert result["consulted"] == ["Erreur de bloc HDFS"]
     assert result["ungrounded_steps"] == ["Formater immédiatement tous les volumes."]
 
 
-def test_agent_llm_repli_si_reponse_inutilisable():
+def test_agent_llm_repli_sur_la_fiche_consultee():
     alert = {"timestamp": 1, "criticality": "élevée", "servers_to_add": 1,
              "log": "hdfs block", "incident_plan": ["étape de secours"]}
-    result = run_agent(alert, Retriever(load_runbooks()), lambda _: "je ne sais pas")
-    assert result["fallback"] and result["plan"] == ["étape de secours"]
+    result = run_agent(alert, Retriever(load_runbooks()), lambda *a, **k: "")
+    assert result["fallback"] and result["plan"][0].startswith("Identifier le bloc")

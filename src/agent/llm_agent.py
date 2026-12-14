@@ -10,13 +10,11 @@ OUTPUT = Path("data/stream/llm_plans.jsonl")
 KNOWLEDGE = Path("docs/pole3/knowledge.md")
 MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
 
-SYSTEM = """Tu es un agent DevOps. Tu disposes d'un seul outil : la recherche dans la base de fiches.
-À chaque tour, réponds avec UNE des deux formes :
-CHERCHER: <mots-clés, de préférence ceux du log>
-PLAN:
-1. <étape>
-2. <étape>
-Cherche avant de proposer un plan. Le plan reprend uniquement les étapes des fiches consultées."""
+SEARCH_PROMPT = """Tu es un agent DevOps. Tu disposes d'un outil de recherche dans une base de fiches.
+Réponds uniquement par une ligne de mots-clés tirés du log, pour trouver la bonne fiche."""
+
+PLAN_PROMPT = """Tu es un agent DevOps. Rédige un plan d'action numéroté, en français,
+à partir de la fiche fournie uniquement. N'invente aucune commande."""
 
 
 def words(text):
@@ -24,10 +22,7 @@ def words(text):
 
 
 def parse_steps(answer):
-    if "PLAN:" not in answer:
-        return []
-    body = answer.split("PLAN:", 1)[1]
-    return [m.group(1).strip() for m in re.finditer(r"^\s*\d+[.)]\s*(.+)$", body, re.M)]
+    return [m.group(1).strip() for m in re.finditer(r"^\s*\d+[.)]\s*(.+)$", answer, re.M)]
 
 
 def grounded(step, sources, threshold=0.6):
@@ -36,41 +31,39 @@ def grounded(step, sources, threshold=0.6):
     return bool(used) and any(len(used & words(s["text"])) / len(used) >= threshold for s in sources)
 
 
-def run_agent(alert, retriever, generate, max_turns=3):
-    """Boucle agent : le LLM choisit de chercher ou de conclure."""
-    task = (f"Alerte {alert['criticality']} : il manque {alert['servers_to_add']} serveur(s).\n"
-            f"Log anormal : {alert['log'][:600]}")
-    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task}]
-    consulted, trace, steps = [], [], []
+def run_agent(alert, retriever, generate):
+    """Le LLM choisit la requête, l'outil cherche, puis le LLM rédige le plan."""
+    log = alert["log"][:600]
+    answer = generate([{"role": "system", "content": SEARCH_PROMPT},
+                       {"role": "user", "content": f"Log anormal : {log}"}]).strip()
+    query = answer.split("\n")[0].replace("CHERCHER:", "").strip()
 
-    for _ in range(max_turns):
-        answer = generate(messages).strip()
-        trace.append(answer)
-        messages.append({"role": "assistant", "content": answer})
-        steps = parse_steps(answer)
-        if steps and consulted:
-            break
-        query = answer.split("CHERCHER:", 1)[1].split("\n")[0] if "CHERCHER:" in answer else ""
-        doc, _ = retriever.search(query.strip() or alert["log"])
-        if doc is None:
-            doc, _ = retriever.search(alert["log"])
-        if doc is None:
-            break
-        consulted.append(doc)
-        steps = []
-        messages.append({"role": "user", "content": f"Fiche trouvée :\n{doc['text']}\nRéponds maintenant."})
+    doc, _ = retriever.search(query)
+    if doc is None:
+        doc, _ = retriever.search(alert["log"])
 
-    checks = [grounded(s, consulted) for s in steps]
+    steps, text = [], ""
+    if doc is not None:
+        task = (f"Alerte {alert['criticality']}.\nLog anormal : {log}\n\n"
+                f"Fiche :\n{doc['text']}")
+        # Le début de la réponse est imposé pour obtenir une liste numérotée.
+        text = "1." + generate([{"role": "system", "content": PLAN_PROMPT},
+                                {"role": "user", "content": task}], prefix="1.")
+        steps = parse_steps(text)
+
+    consulted = [doc] if doc else []
     fallback = not steps
+    plan = steps or (parse_steps(doc["text"]) if doc else alert["incident_plan"])
     return {
         "timestamp": alert["timestamp"],
         "criticality": alert["criticality"],
+        "query": query,
         "consulted": [d["title"] for d in consulted],
-        "plan": steps or alert["incident_plan"],
+        "plan": plan,
         "fallback": fallback,
-        "ungrounded_steps": [s for s, ok in zip(steps, checks) if not ok],
+        "ungrounded_steps": [s for s in steps if not grounded(s, consulted)],
         "human_validation": True,
-        "trace": trace,
+        "trace": [answer, text],
     }
 
 
@@ -82,9 +75,9 @@ def load_llm():
     tok = AutoTokenizer.from_pretrained(MODEL)
     model = AutoModelForCausalLM.from_pretrained(MODEL).to(device).eval()
 
-    def generate(messages):
-        inputs = tok.apply_chat_template(messages, add_generation_prompt=True,
-                                         return_tensors="pt", return_dict=True).to(device)
+    def generate(messages, prefix=""):
+        prompt = tok.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
+        inputs = tok(prompt + prefix, return_tensors="pt", add_special_tokens=False).to(device)
         out = model.generate(**inputs, max_new_tokens=200, do_sample=False,
                              pad_token_id=tok.eos_token_id)
         return tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True)
@@ -104,7 +97,8 @@ def main():
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
     for r in results:
-        print(f"\n[{r['timestamp']}] {r['criticality']} | fiches : {', '.join(r['consulted'])}")
+        print(f"\n[{r['timestamp']}] {r['criticality']} | fiche : {', '.join(r['consulted'])}")
+        print(f"    requête du LLM : {r['query'][:90]}")
         for i, step in enumerate(r["plan"], 1):
             mark = "  (NON FONDÉE)" if step in r["ungrounded_steps"] else ""
             print(f"    {i}. {step}{mark}")
