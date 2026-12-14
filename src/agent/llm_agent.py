@@ -18,11 +18,13 @@ PLAN_PROMPT = """Tu es un agent DevOps. Rédige un plan d'action numéroté, en 
 
 
 def words(text):
-    return {w for w in re.findall(r"\w+", text.lower()) if len(w) > 3}
+    return {w[:4] for w in re.findall(r"\w+", text.lower()) if len(w) > 3}
 
 
 def parse_steps(answer):
-    return [m.group(1).strip() for m in re.finditer(r"^\s*\d+[.)]\s*(.+)$", answer, re.M)]
+    """Étapes numérotées, sans le gras Markdown ; les étapes vides sont ignorées."""
+    found = re.findall(r"^\s*\d+[.)][ \t]*(.*)$", answer.replace("**", ""), re.M)
+    return [step.strip() for step in found if step.strip()]
 
 
 def grounded(step, sources, threshold=0.6):
@@ -38,9 +40,7 @@ def run_agent(alert, retriever, generate):
                        {"role": "user", "content": f"Log anormal : {log}"}]).strip()
     query = answer.split("\n")[0].replace("CHERCHER:", "").strip()
 
-    doc, _ = retriever.search(query)
-    if doc is None:
-        doc, _ = retriever.search(alert["log"])
+    doc, _ = retriever.search(f"{alert['log']} {query}")
 
     steps, text = [], ""
     if doc is not None:
