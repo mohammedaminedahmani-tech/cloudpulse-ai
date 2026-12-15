@@ -386,7 +386,7 @@ data/processed/   série de charge (5 min)           src/infra/   données, simu
 data/logs/        CSV HDFS (A) et BGL (B)           src/edge/    ONNX + quantification (pôle 1)
 data/stream/      metrics.jsonl (pôle 1)            src/common/  contrat MetricEvent partagé
                   incidents.jsonl (pôle 2)          src/logs/    pôle 2 : données, LoRA, EWC, calibration, flux
-                  alerts.jsonl… (pôle 3)
+                  alerts.jsonl, llm_plans.jsonl (pôle 3)
 models/           DQN, ONNX (pôle 1)                src/agent/   → pôle 3
                   pole2/final_ewc (adaptateur LoRA)  tests/       18 tests
 docs/             résultats et graphiques pôle 1    notebooks/   exploration des données
